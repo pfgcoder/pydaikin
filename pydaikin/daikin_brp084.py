@@ -100,6 +100,7 @@ class DaikinBRP084(Appliance):
         "e_1003",
     ]
     ADP_I_PATH = ["/dsiot/edge.adp_i", "adp_i"]
+    ADP_R_PATH = ["/dsiot/edge.adp_r", "adp_r"]
 
     API_PATHS = {
         # Basic paths
@@ -118,6 +119,16 @@ class DaikinBRP084(Appliance):
         # Adapter info / capability flags
         "firmware_ver": ADP_I_PATH + ["ver"],
         "api_ver": ADP_I_PATH + ["api_ver"],
+        # Adapter start counters and Wi-Fi signal in dBm, as plain numbers.
+        # "starts" counts every start; the other two count restarts the
+        # adapter made itself, named as the adapter names them. The sync one
+        # goes up by one each time an adapter freezes and recovers.
+        "adapter_readings": {
+            "adapter_starts": ADP_R_PATH + ["boot_cnt"],
+            "adapter_sync_restarts": ADP_R_PATH + ["reboot_cnt_sync"],
+            "adapter_ping_restarts": ADP_R_PATH + ["reboot_cnt_ping"],
+            "adapter_rssi": ADP_R_PATH + ["rssi"],
+        },
         # Comfort airflow (e_3003/p_1D): 00=off, 01=on
         "comfort": E_1002_E_3003_PATH + ["p_1D"],
         # Econo (e_3003/p_24): 00=off, 01=on. Verified live read+write.
@@ -127,6 +138,10 @@ class DaikinBRP084(Appliance):
         # outdoor unit keeps running for another indoor unit. Seen in heat on
         # three indoor units.
         "thermostat_on": E_1002_E_3003_PATH + ["p_02"],
+        # How hard this indoor unit is calling (e_3003/p_2A): 00 once it's
+        # satisfied or off, 01, 04, 05 and 06 seen while it works. The scale is
+        # unknown.
+        "demand_level": E_1002_E_3003_PATH + ["p_2A"],
         # Outdoor unit quiet (outdoor e_3002/p_3D): 00=off, 01=on.
         "outdoor_quiet": E_1003_PATH + ["e_3002", "p_3D"],
         # Powerful (outdoor e_3002/p_44): 00=off, 01=on. Verified live
@@ -525,6 +540,7 @@ class DaikinBRP084(Appliance):
                     "to": "/dsiot/edge/adr_0100.i_power.week_power?filter=pv,pt,md",
                 },
                 {"op": 2, "to": "/dsiot/edge.adp_i"},
+                {"op": 2, "to": "/dsiot/edge.adp_r"},
             ]
         }
 
@@ -713,6 +729,7 @@ class DaikinBRP084(Appliance):
             self.values["compressor_running"] = "1" if raw == "01" else "0"
 
         self._extract_compressor_temp(response)
+        self._extract_numbers(response)
 
         # Decoded model strings.
         for key, path_key in (
@@ -741,6 +758,24 @@ class DaikinBRP084(Appliance):
             self.values['cmp_temp'] = "--"
         except DaikinException:
             pass
+
+    def _extract_numbers(self, response: dict) -> None:
+        """Read the demand level and the adapter's own counters and signal.
+
+        A missing or bad reading becomes None rather than keeping the last one.
+        """
+        try:
+            self.values["demand_level"] = self.hex_le_to_int(
+                self.find_value_by_pn(response, *self.get_path("demand_level"))
+            )
+        except (DaikinException, TypeError, ValueError):
+            self.values["demand_level"] = None
+
+        for key, path in self.API_PATHS["adapter_readings"].items():
+            try:
+                self.values[key] = int(self.find_value_by_pn(response, *path))
+            except (DaikinException, TypeError, ValueError):
+                self.values[key] = None
 
     async def _get_resource(self, path: str, params: Optional[Dict] = None):
         """Make the HTTP request to the device, retrying transient failures.
@@ -1094,6 +1129,34 @@ class DaikinBRP084(Appliance):
         if value is None:
             return None
         return value == '01'
+
+    @property
+    def demand_level(self) -> Optional[int]:
+        """Return how hard this indoor unit is calling, 0 if satisfied or off.
+
+        A raw number with an unknown scale. None if the unit doesn't report it.
+        """
+        return self.values.get("demand_level")
+
+    @property
+    def adapter_starts(self) -> Optional[int]:
+        """Return how many times the adapter has started."""
+        return self.values.get("adapter_starts")
+
+    @property
+    def adapter_sync_restarts(self) -> Optional[int]:
+        """Return the adapter's count of "sync" restarts."""
+        return self.values.get("adapter_sync_restarts")
+
+    @property
+    def adapter_ping_restarts(self) -> Optional[int]:
+        """Return the adapter's count of "ping" restarts."""
+        return self.values.get("adapter_ping_restarts")
+
+    @property
+    def adapter_rssi(self) -> Optional[int]:
+        """Return the adapter's Wi-Fi signal strength in dBm."""
+        return self.values.get("adapter_rssi")
 
     @property
     def support_comfort_mode(self) -> bool:

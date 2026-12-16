@@ -1601,6 +1601,27 @@ def test_thermostat_on_not_reported():
     assert device.thermostat_on is None
 
 
+@pytest.mark.parametrize(
+    'props, expected',
+    [
+        ({"p_2A": "06"}, 6),
+        ({"p_2A": "00"}, 0),
+        ({"p_2A": None}, None),
+        ({"p_2A": ""}, None),
+        ({"p_2A": "zz"}, None),
+        ({"p_02": "01"}, None),
+    ],
+)
+def test_demand_level(props, expected):
+    """The demand level is a plain number, or None if missing or bad."""
+    device = DaikinBRP084('127.0.0.1', session=MagicMock())
+    device.values['mode'] = 'hot'
+    device.values['demand_level'] = 4
+
+    device._extract_optional_readings(_e_3003_response(props))
+    assert device.demand_level == expected
+
+
 def test_swing_state_exception_returns_off():
     """A missing swing container falls back to 'off'."""
     mock_session = MagicMock()
@@ -2685,3 +2706,74 @@ async def test_retrying_request_is_not_overtaken(monkeypatch):
     await older
 
     assert sent == ["older", "older", "newer"]
+
+
+ADAPTER_READINGS = (
+    "adapter_starts",
+    "adapter_sync_restarts",
+    "adapter_ping_restarts",
+    "adapter_rssi",
+)
+
+
+def _adapter_response(**props):
+    """Build a status reply that also has the adapter's adp_r block."""
+    response = _minimal_status_response()
+    response["responses"].append(
+        {
+            "fr": "/dsiot/edge.adp_r",
+            "pc": {
+                "pn": "adp_r",
+                "pch": [{"pn": pn, "pv": pv} for pn, pv in props.items()],
+            },
+            "rsc": 2000,
+        }
+    )
+    return response
+
+
+@pytest.mark.asyncio
+async def test_update_status_reads_adapter_counters_in_the_same_request():
+    """The adapter's counters and signal come with the status, not separately."""
+    device = DaikinBRP084("192.0.2.10", session=MagicMock())
+    device._get_resource = AsyncMock(
+        return_value=_adapter_response(
+            boot_cnt=57, reboot_cnt_sync=43, reboot_cnt_ping=3, rssi=-52
+        )
+    )
+
+    await device.update_status()
+
+    assert [getattr(device, name) for name in ADAPTER_READINGS] == [57, 43, 3, -52]
+    device._get_resource.assert_awaited_once()
+    requests = device._get_resource.await_args.kwargs["params"]["requests"]
+    assert {"op": 2, "to": "/dsiot/edge.adp_r"} in requests
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _minimal_status_response(),
+        {
+            "responses": _minimal_status_response()["responses"]
+            + [{"fr": "/dsiot/edge.adp_r", "rsc": 4041}]
+        },
+        _adapter_response(),
+        _adapter_response(
+            boot_cnt=None, reboot_cnt_sync="", reboot_cnt_ping="zz", rssi=None
+        ),
+    ],
+    ids=["no reply", "not found", "empty", "bad values"],
+)
+@pytest.mark.asyncio
+async def test_update_status_without_adapter_counters(response):
+    """Missing or bad counters read as None and don't fail the update."""
+    device = DaikinBRP084("192.0.2.10", session=MagicMock())
+    for name in ADAPTER_READINGS:
+        device.values[name] = 1
+    device._get_resource = AsyncMock(return_value=response)
+
+    await device.update_status()
+
+    assert [getattr(device, name) for name in ADAPTER_READINGS] == [None] * 4
+    assert device.values["mode"] == "cool"
