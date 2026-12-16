@@ -2717,14 +2717,22 @@ ADAPTER_READINGS = (
 
 
 def _adapter_response(**props):
-    """Build a status reply that also has the adapter's adp_r block."""
+    """Build a status reply that also has the adapter's adp_r block.
+
+    The layout is a real adapter's: the signal in wlan_info, counters in err_info.
+    """
+    rssi = [{"pn": "rssi", "pv": props.pop("rssi")}] if "rssi" in props else []
+    counters = [{"pn": pn, "pv": pv} for pn, pv in props.items()]
     response = _minimal_status_response()
     response["responses"].append(
         {
             "fr": "/dsiot/edge.adp_r",
             "pc": {
                 "pn": "adp_r",
-                "pch": [{"pn": pn, "pv": pv} for pn, pv in props.items()],
+                "pch": [
+                    {"pn": "wlan_info", "pch": rssi},
+                    {"pn": "err_info", "pch": counters},
+                ],
             },
             "rsc": 2000,
         }

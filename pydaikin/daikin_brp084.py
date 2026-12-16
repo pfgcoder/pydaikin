@@ -124,10 +124,10 @@ class DaikinBRP084(Appliance):
         # adapter made itself, named as the adapter names them. The sync one
         # goes up by one each time an adapter freezes and recovers.
         "adapter_readings": {
-            "adapter_starts": ADP_R_PATH + ["boot_cnt"],
-            "adapter_sync_restarts": ADP_R_PATH + ["reboot_cnt_sync"],
-            "adapter_ping_restarts": ADP_R_PATH + ["reboot_cnt_ping"],
-            "adapter_rssi": ADP_R_PATH + ["rssi"],
+            "adapter_starts": ADP_R_PATH + ["err_info", "boot_cnt"],
+            "adapter_sync_restarts": ADP_R_PATH + ["err_info", "reboot_cnt_sync"],
+            "adapter_ping_restarts": ADP_R_PATH + ["err_info", "reboot_cnt_ping"],
+            "adapter_rssi": ADP_R_PATH + ["wlan_info", "rssi"],
         },
         # Comfort airflow (e_3003/p_1D): 00=off, 01=on
         "comfort": E_1002_E_3003_PATH + ["p_1D"],
